@@ -1,27 +1,103 @@
 # mastra-skills-missing-request-context
 
-Welcome to your new [Mastra](https://mastra.ai/) project! We're excited to see what you'll build.
+This is a minimal reproduction repository demonstrating an issue with Mastra where `requestContext` is always `undefined` when passed to the `skills` callback function in a Workspace.
 
-## Getting Started
+## Description
 
-Start the development server:
+### Expected Behavior
+
+When using a `Workspace` with a dynamic `skills` callback, the `requestContext` parameter should contain the context data that was set in previous workflow steps or passed via `agent.generate()`.
+
+In this example, we expect:
+1. The workflow sets `tier` in `requestContext` via `requestContext.set('tier', inputData.tier)`
+2. The agent is called with `requestContext` passed as an option
+3. The workspace's `skills` callback receives the `requestContext` with `userTier` available
+4. Skills are dynamically selected based on the user's tier (entry users get chicken sounds, premium users also get cow sounds)
+
+### Actual Behavior
+
+The `requestContext` parameter in the `skills` callback is always `undefined`, making it impossible to dynamically select skills based on request-level context.
+
+```typescript
+// In src/mastra/workspaces/user-tier-workspace.ts
+export const userTierWorkspace = new Workspace({
+    skills: ({ requestContext }: SkillsContext) => {
+        const userTier = requestContext?.get('userTier') as string | undefined;
+
+        // The requestContext is always undefined in the current implementation of Mastra
+        console.log({ userTier, requestContext }); // Output: { userTier: undefined, requestContext: undefined }
+
+        if (userTier !== 'premium') return entrySkills;
+        return [...entrySkills, ...premiumSkills];
+    },
+});
+```
+
+## Steps to Reproduce
+
+### 1. Install dependencies
+
+```shell
+npm install
+```
+
+### 2. Start the development server
 
 ```shell
 npm run dev
 ```
 
-Open [http://localhost:4111](http://localhost:4111) in your browser to access [Mastra Studio](https://mastra.ai/docs/getting-started/studio). It provides an interactive UI for building and testing your agents, along with a REST API that exposes your Mastra application as a local service. This lets you start building without worrying about integration right away.
+### 3. Open Mastra Studio
 
-You can start editing files inside the `src/mastra` directory. The development server will automatically reload whenever you make changes.
+Open [http://localhost:4111](http://localhost:4111) in your browser.
 
-## Learn more
+### 4. Run the workflow
 
-To learn more about Mastra, visit our [documentation](https://mastra.ai/docs/). Your bootstrapped project includes example code for [agents](https://mastra.ai/docs/agents/overview), [tools](https://mastra.ai/docs/agents/using-tools), [workflows](https://mastra.ai/docs/workflows/overview), [scorers](https://mastra.ai/docs/evals/overview), and [observability](https://mastra.ai/docs/observability/overview).
+1. Navigate to the **Workflows** section
+2. Select `taxonomic-vocalist-workflow`
+3. Execute the workflow with the following input:
+   ```json
+   {
+     "query": "How does a cow sound in Dutch?",
+     "tier": "premium"
+   }
+   ```
 
-If you're new to AI agents, check out our [course](https://mastra.ai/course) and [YouTube videos](https://youtube.com/@mastra-ai). You can also join our [Discord](https://discord.gg/BTYqqHKUrf) community to get help and share your projects.
+### 5. Observe the issue
 
-## Deploy on Mastra Cloud
+Check the terminal where the dev server is running. You will see the console output:
 
-[Mastra Cloud](https://cloud.mastra.ai/) gives you a serverless agent environment with atomic deployments. Access your agents from anywhere and monitor performance. Make sure they don't go off the rails with evals and tracing.
+```
+{ userTier: undefined, requestContext: undefined }
+```
 
-Check out the [deployment guide](https://mastra.ai/docs/deployment/overview) for more details.
+The agent will not have access to the "cow" skill because `requestContext` is undefined, even though:
+- The tier was set to `"premium"` in the workflow input
+- The workflow step correctly calls `requestContext.set('tier', inputData.tier)`
+- The agent is called with `{ requestContext }` option
+
+## Environment
+
+- **Node version**: >= 22.13.0 (see `engines` in package.json)
+- **Package manager**: npm
+- **OS**: macOS
+- **Mastra version**: `@mastra/core@^1.2.0`
+- **Other relevant packages**:
+  - `@mastra/libsql@^1.2.0`
+  - `mastra@^1.2.0` (CLI)
+
+## Project Structure
+
+```
+src/mastra/
+├── index.ts                          # Mastra instance configuration
+├── agents/
+│   └── taxonomic-vocalist-agent.ts   # Agent using the workspace
+├── workspaces/
+│   └── user-tier-workspace.ts        # Workspace with dynamic skills (bug location)
+│   └── skills/
+│       ├── entry/chicken/SKILL.md    # Entry-tier skill
+│       └── premium/cow/SKILL.md      # Premium-tier skill
+└── workflows/
+    └── taxonomic-vocalist-workflow.ts # Workflow that sets requestContext
+```
